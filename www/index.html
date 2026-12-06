@@ -298,9 +298,6 @@ canvas.shoot{width:100%;max-width:360px;aspect-ratio:320/440;border-radius:20px;
 @keyframes shake{0%,100%{transform:rotateY(180deg) translateX(0)}25%{transform:rotateY(180deg) translateX(-6px)}75%{transform:rotateY(180deg) translateX(6px)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
-</head>
-<body>
-
 
 <div class="wrap">
   <header class="top">
@@ -364,6 +361,42 @@ const PACKS=[[100,101],[200,201],[300,301],[400,401],[500,501],[1000,1002],[2000
 const LIFE_COST=20, SPIN_COST=30, FREE_REWARD=5, FREE_CD=30000, BONUS_REWARD=10, BONUS_CD=60000, FREE_LIMIT=20;
 /* Ad slot: fill this in to show your own banner. Leave url empty to keep the placeholder. */
 const AD={enabled:true,title:'Your ad here',text:'Banner space 320 x 50',cta:'Advertise',url:''};
+/* Real ads (AdMob) run only inside the Android app. In a browser the demo ad above is used. */
+const adsNative=()=>{try{return !!(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform())}catch(e){return false}};
+let ADCFG=null, adsReady=null, bannerOn_=false;
+const ADM=()=>(window.Capacitor.Plugins&&Capacitor.Plugins.AdMob)||Capacitor.registerPlugin('AdMob');
+function initAds(){
+  if(!adsNative())return Promise.resolve(false);
+  if(!adsReady)adsReady=(async()=>{try{const r=await fetch('admob.config.json');ADCFG=await r.json();await ADM().initialize({initializeForTesting:!!ADCFG.testing});return true}catch(e){return false}})();
+  return adsReady;
+}
+const appVisible=()=>{const a=document.getElementById('auth'),g=document.getElementById('gamehost');return a&&a.hidden&&g&&!g.innerHTML&&!document.querySelector('#modal .scrim')};
+async function bannerOn(){
+  if(!adsNative()||bannerOn_||!appVisible())return;
+  if(!(await initAds()))return;
+  try{bannerOn_=true;await ADM().showBanner({adId:ADCFG.bannerId,adSize:'ADAPTIVE_BANNER',position:'BOTTOM_CENTER',margin:Math.round(document.getElementById('nav').getBoundingClientRect().height),isTesting:!!ADCFG.testing})}catch(e){bannerOn_=false}
+}
+async function bannerOff(){
+  if(!adsNative()||!bannerOn_)return; bannerOn_=false;
+  try{await ADM().removeBanner()}catch(e){}
+}
+async function showRewarded(){
+  const A=ADM();let rewarded=false;
+  const h=await A.addListener('onRewardedVideoAdReward',()=>{rewarded=true});
+  try{
+    await A.prepareRewardVideoAd({adId:ADCFG.rewardedId,isTesting:!!ADCFG.testing});
+    const res=await A.showRewardVideoAd();
+    if(res&&res.amount!==undefined)rewarded=true;
+  }finally{try{h&&h.remove&&await h.remove()}catch(e){}}
+  return rewarded;
+}
+async function nativeAd(k,cd,r,m){
+  openModal(`<div class="sheet-head"><h2>Rewarded ad</h2></div><div class="spinner"></div><p class="muted" style="text-align:center">Loading ad…</p>`,true);
+  let ok=false,err=false;
+  try{if(!(await initAds()))throw 0;ok=await showRewarded()}catch(e){err=true}
+  closeModal();
+  if(ok)claim(k,cd,r,m);else toast(err?'Ad is not ready. Try again in a moment.':'Watch the full ad to get the reward.');
+}
 const STREAK=[2,3,5,5,8,10,25];
 const LEVELS=[['Bronze Starter',0,'#d98f4e'],['Silver Star',500,'#bcc5d8'],['Gold Master',2000,'#f0c24f'],['Diamond Elite',5000,'#7fd6ff']];
 const dk=d=>`${d.getFullYear()}-${d.getMonth()+1}-${d.getDate()}`;
@@ -399,7 +432,7 @@ let tab='home';
 const TABS=[['home','Home','home'],['games','Games','game'],['spin','Lucky Spin','spin'],['offers','Offers','gift'],['tasks','Tasks','tasks'],['settings','Settings','gear']];
 $('#ic-bell').innerHTML=ic('bell');$('#ic-user').innerHTML=ic('user');$('#wallet-coin').innerHTML=coinSvg(22);$('#brand-coin').innerHTML=coinSvg(15);
 function applyTheme(){document.documentElement.setAttribute('data-theme',S.theme||'dark')}
-function adSlot(){const el=$('#adslot');if(!AD.enabled){el.hidden=true;return}
+function adSlot(){const el=$('#adslot');if(adsNative()){el.innerHTML='';el.style.minHeight='62px';return}if(!AD.enabled){el.hidden=true;return}
   const inner=`<span class="tag">AD</span><span class="a-ico">AD</span><span class="a-txt"><b>${esc(AD.title)}</b><small>${esc(AD.text)}</small></span><span class="a-cta">${esc(AD.cta)}</span>`;
   el.innerHTML=AD.url?`<a class="ad" href="${esc(AD.url)}" target="_blank" rel="noopener sponsored">${inner}</a>`:`<div class="ad">${inner}</div>`}
 applyTheme();
@@ -566,6 +599,7 @@ function tickFree(){
 }
 function watchAd(k,cd,r,m){
   if(S.d.free>=FREE_LIMIT||Date.now()<S[k]+cd)return;
+  if(adsNative()){nativeAd(k,cd,r,m);return}
   let n=5;
   openModal(`<div class="sheet-head"><h2>Rewarded ad</h2><span class="pill gold num" id="adn">Reward in 5s</span></div>
    <div class="adbox"><span class="a-tag">AD</span><b>${esc(AD.title)}</b><span class="muted">Your rewarded ad plays here</span></div>
@@ -585,9 +619,10 @@ setInterval(tickFree,500);
 
 /* ---------- modal ---------- */
 function openModal(html,center){
+  bannerOff();
   $('#modal').innerHTML=`<div class="scrim ${center?'mid':''}" data-act="scrim"><div class="sheet ${center?'center':''}" role="dialog" aria-modal="true">${html}</div></div>`;
 }
-function closeModal(){clearInterval(adT);$('#modal').innerHTML=''}
+function closeModal(){clearInterval(adT);$('#modal').innerHTML='';setTimeout(bannerOn,50)}
 const sheetHead=(t)=>`<div class="sheet-head"><h2>${t}</h2><button class="icon-btn" data-act="close" aria-label="Close">${ic('x')}</button></div>`;
 
 /* ---------- buy coins ---------- */
@@ -667,13 +702,13 @@ function playGame(kind){
   if(S.lives<=0){
     openModal(sheetHead('Out of lives')+`<p class="muted" style="margin-top:0">Lives refill tomorrow. You can also refill now.</p>
       <button class="btn gold block" data-act="refill">Refill lives · ${LIFE_COST} coins</button>`,true);return;}
-  S.lives--; save(); head();
+  S.lives--; save(); head(); bannerOff();
   const names={ttt:'Tic-Tac-Toe',shoot:'Space Shooter',mem:'Memory Match'};
   $('#gamehost').innerHTML=`<div class="gameview"><div class="gv-in"><div class="gv-top"><button class="btn ghost" data-act="exitgame" style="min-height:40px;padding:8px 14px">Exit</button><h3 style="font-size:17px">${names[kind]}</h3><span class="pill bad num">${ic('heart',true).replace('<svg','<svg width="13" height="13"')} ${S.lives}</span></div><div class="gv-body" id="gv"></div></div></div>`;
   G={kind,stop:null};
   ({ttt:startTTT,shoot:startShoot,mem:startMem})[kind]($('#gv'));
 }
-function exitGame(){ if(G&&G.stop)G.stop(); G=null; $('#gamehost').innerHTML=''; render(); }
+function exitGame(){ if(G&&G.stop)G.stop(); G=null; $('#gamehost').innerHTML=''; render(); bannerOn(); }
 function finish(root,{title,coins,note,won}){
   coins*=S.mult;
   if(G&&G.stop)G.stop();
@@ -871,11 +906,12 @@ async function hashPw(pw,saltHex){
 function loadState(){S=mkState();try{const raw=localStorage.getItem(KEY);if(raw)S=Object.assign(S,JSON.parse(raw))}catch(e){}ensureDay()}
 function enterApp(email){
   const u=email===GUEST?null:users()[email]; KEY='gamezone.v1.'+email; loadState(); S.name=u?u.name:(S.name&&S.name!=='Player'?S.name:'Guest'); save();
-  applyTheme(); tab='home'; $('#auth').hidden=true; $('#auth').innerHTML=''; render(); scrollTo(0,0);
+  applyTheme(); tab='home'; $('#auth').hidden=true; $('#auth').innerHTML=''; render(); scrollTo(0,0); bannerOn();
 }
 let auMode='login';
 function auMsg(t,info){const m=$('#au-msg');if(!m)return;m.textContent=t;m.classList.toggle('info',!!info)}
 function showAuth(mode){
+  bannerOff();
   auMode=mode||auMode; const su=auMode==='signup', el=$('#auth'); el.hidden=false;
   el.innerHTML=`<div class="au-col"><div class="au-head"><div class="au-brand"><span class="au-logo">${ic('game')}</span><span>Game <i>Zone</i></span></div>
     <h1>${su?'Join Game Zone':'Continue Your Games'}<i>.</i></h1><p>${su?'Create an account and start collecting coins.':'Play games, collect coins, and level up.'}</p><div class="au-chips"><span>Play</span><span>Earn</span><span>Level up</span></div></div>

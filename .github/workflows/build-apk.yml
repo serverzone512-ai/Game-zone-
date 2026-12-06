@@ -26,6 +26,9 @@ jobs:
       - name: Create Android project
         run: npx cap add android
 
+      - name: Prepare AdMob (manifest + config)
+        run: node scripts/prepare-android.js
+
       - name: Copy web app into Android project
         run: npx cap sync android
 

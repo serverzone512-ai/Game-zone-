@@ -3,3 +3,7 @@ android/
 *.keystore
 *.jks
 local.properties
+www/admob.config.json
+server/node_modules/
+server/*.db
+server/service-account.json

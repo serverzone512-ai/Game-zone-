@@ -1,0 +1,12 @@
+{
+  "name": "game-zone-server",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.js",
+  "scripts": { "start": "node index.js" },
+  "dependencies": {
+    "better-sqlite3": "^11.0.0",
+    "express": "^4.19.2",
+    "googleapis": "^144.0.0"
+  }
+}
