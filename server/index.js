@@ -1,8 +1,9 @@
 // Game Zone purchase server (Google Play Billing verification).
-// Run on any Node host. Needs: PACKAGE_NAME, GOOGLE_APPLICATION_CREDENTIALS (service-account.json),
+// Run on any Node host. Needs: AUTH_SECRET (random 32+ chars), PACKAGE_NAME, GOOGLE_APPLICATION_CREDENTIALS (service-account.json),
 // and the service account must be invited in Play Console > Users & permissions (view financial data + manage orders).
 // NOTE: written but not yet run against a real Play account — test with a licensed tester first.
 const express = require('express');
+const crypto = require('crypto');
 const Database = require('better-sqlite3');
 const { google } = require('googleapis');
 
@@ -23,13 +24,49 @@ CREATE TABLE IF NOT EXISTS purchases (
 const auth = new google.auth.GoogleAuth({ scopes: ['https://www.googleapis.com/auth/androidpublisher'] });
 const publisher = google.androidpublisher({ version: 'v3', auth });
 
-// TODO: replace with real login (e.g. verify your own session/JWT) — never trust userId from the body in production.
-const userOf = (req) => req.header('x-user-id');
+// ---- Accounts + signed login tokens (the user id always comes from a verified token, never from the request body) ----
+const SECRET = process.env.AUTH_SECRET;
+if (!SECRET || SECRET.length < 32) { console.error('Set AUTH_SECRET to a random string of 32+ characters.'); process.exit(1); }
+db.exec(`CREATE TABLE IF NOT EXISTS accounts (email TEXT PRIMARY KEY, name TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);`);
+const b64 = (b) => Buffer.from(b).toString('base64url');
+const sign = (data) => crypto.createHmac('sha256', SECRET).update(data).digest('base64url');
+const makeToken = (email) => { const p = b64(JSON.stringify({ sub: email, exp: Date.now() + 30 * 864e5 })); return p + '.' + sign(p); };
+function userOf(req) {
+  const m = /^Bearer (.+)$/.exec(req.header('authorization') || ''); if (!m) return null;
+  const [p, sig] = m[1].split('.'); if (!p || !sig) return null;
+  const good = Buffer.from(sign(p)), got = Buffer.from(sig);
+  if (good.length !== got.length || !crypto.timingSafeEqual(good, got)) return null;
+  try { const d = JSON.parse(Buffer.from(p, 'base64url').toString()); return d.exp > Date.now() ? d.sub : null; } catch { return null; }
+}
+const hashPw = (pw, salt) => crypto.scryptSync(pw, salt, 64).toString('hex');
+const tries = new Map(); // simple brute-force limit: 10 failed logins / 15 min per ip+email
+const tooMany = (k) => { const t = (tries.get(k) || []).filter((x) => Date.now() - x < 9e5); tries.set(k, t); return t.length >= 10; };
+const emailOk = (e) => typeof e === 'string' && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) && e.length < 200;
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '20kb' }));
+
+app.post('/api/signup', (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase(), name = String(req.body?.name || '').trim(), pw = String(req.body?.password || '');
+  if (!emailOk(email) || name.length < 3 || name.length > 40 || pw.length < 8 || pw.length > 200) return res.status(400).json({ error: 'invalid input' });
+  if (db.prepare('SELECT 1 FROM accounts WHERE email=?').get(email)) return res.status(409).json({ error: 'exists' });
+  const salt = crypto.randomBytes(16).toString('hex');
+  db.prepare('INSERT INTO accounts (email,name,salt,hash) VALUES (?,?,?,?)').run(email, name, salt, hashPw(pw, salt));
+  res.json({ token: makeToken(email), name });
+});
+
+app.post('/api/login', (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase(), pw = String(req.body?.password || '');
+  const key = req.ip + '|' + email;
+  if (tooMany(key)) return res.status(429).json({ error: 'too many attempts' });
+  const a = emailOk(email) && pw.length <= 200 ? db.prepare('SELECT * FROM accounts WHERE email=?').get(email) : null;
+  const ok = a && crypto.timingSafeEqual(Buffer.from(hashPw(pw, a.salt), 'hex'), Buffer.from(a.hash, 'hex'));
+  if (!ok) { tries.get(key).push(Date.now()); return res.status(401).json({ error: 'wrong email or password' }); }
+  res.json({ token: makeToken(email), name: a.name });
+});
 
 app.get('/api/balance', (req, res) => {
+  if (!userOf(req)) return res.status(401).json({ error: 'login required' });
   const u = db.prepare('SELECT coins FROM users WHERE id=?').get(userOf(req));
   res.json({ coins: u ? u.coins : 0 });
 });
@@ -37,7 +74,8 @@ app.get('/api/balance', (req, res) => {
 // 1) Client sends purchaseToken after a successful Play Billing purchase.
 app.post('/api/purchase/verify', async (req, res) => {
   const userId = userOf(req), { productId, purchaseToken } = req.body || {};
-  if (!userId || !COINS[productId] || !purchaseToken) return res.status(400).json({ error: 'bad request' });
+  if (!userId) return res.status(401).json({ error: 'login required' });
+  if (!COINS[productId] || !purchaseToken) return res.status(400).json({ error: 'bad request' });
 
   // Duplicate check first (cheap) — same token => return current balance, no new coins.
   if (db.prepare('SELECT 1 FROM purchases WHERE purchase_token=?').get(purchaseToken))

@@ -659,14 +659,21 @@ function renderBuy(){
 const SRV=()=>(window.__srv&&window.__srv.serverUrl)||'';
 const BILL=()=>Capacitor.registerPlugin('Billing');
 const uid=()=>lsGet(SESS_KEY)||GUEST;
+const TOK_KEY='gamezone.token';
+const srvOn=()=>adsNative()&&!!SRV();
+async function srvAuth(path,body){
+  const r=await fetch(SRV().replace(/\/$/,'')+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  const j=await r.json().catch(()=>({}));return {status:r.status,...j};
+}
 async function verifyOnServer(productId,purchaseToken){
-  const r=await fetch(SRV().replace(/\/$/,'')+'/api/purchase/verify',{method:'POST',headers:{'content-type':'application/json','x-user-id':uid()},body:JSON.stringify({productId,purchaseToken})});
+  const r=await fetch(SRV().replace(/\/$/,'')+'/api/purchase/verify',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+(lsGet(TOK_KEY)||'')},body:JSON.stringify({productId,purchaseToken})});
   const j=await r.json().catch(()=>({}));
   return {status:r.status,...j};
 }
 async function payNative(){
   const [coins,cents]=PACKS[buy.sel];
   if(!SRV()){closeModal();toast('Purchase server is not set up yet.');return}
+  if(!lsGet(TOK_KEY)){closeModal();toast('Log in to your account to buy coins.');return}
   buy.step='busy';renderBuy();
   try{
     const p=await BILL().purchase({productId:'coins_'+coins});
@@ -676,11 +683,12 @@ async function payNative(){
       S.orders.unshift({t:Date.now(),coins,cents,id:p.orderId||('GP'+Date.now().toString(36).toUpperCase())});save();
       buy.done=[coins,cents];buy.step='done';renderBuy();render();
     }else if(v.duplicate){closeModal();toast('This purchase was already added.')}
+    else if(v.status===401){lsSet(TOK_KEY,'');closeModal();toast('Session expired. Log in again, then reopen the app to restore your coins.')}
     else{closeModal();toast('Could not confirm the purchase. If you were charged, reopen the app and your coins will be restored.')}
   }catch(e){closeModal();toast(/cancel/i.test(String(e&&e.message))?'Purchase cancelled.':'Purchase failed. You were not charged.')}
 }
 async function restorePurchases(){
-  if(!adsNative()||!SRV())return;
+  if(!srvOn()||!lsGet(TOK_KEY))return;
   try{
     const {purchases}=await BILL().restore();
     for(const p of (purchases||[])){
@@ -919,7 +927,7 @@ const A={
     const P=S.orders.map(o=>`<div class="list-row"><div><b class="num">${fmt(o.coins)} coins</b><div class="muted num" style="font-size:12px">${new Date(o.t).toLocaleString()} · ${o.id}</div></div><b class="num">${usd(o.cents)}</b></div>`).join('');
     openModal(sheetHead('Purchase history')+(P||'<p class="muted">No purchases yet. Tap the coin balance at the top to buy coins.</p>'))},
   reset:()=>openModal(sheetHead('Reset demo data?')+`<p class="muted" style="margin-top:0">This clears coins, progress and purchase history on this device.</p><div class="chips"><button class="btn ghost" data-act="close">Cancel</button><button class="btn" style="background:var(--bad)" data-act="doreset">Reset</button></div>`,true),
-  logout:()=>{lsSet(SESS_KEY,'');closeModal();$('#gamehost').innerHTML='';G=null;showAuth('login')},
+  logout:()=>{lsSet(SESS_KEY,'');lsSet(TOK_KEY,'');closeModal();$('#gamehost').innerHTML='';G=null;showAuth('login')},
   auskip:()=>{lsSet(SESS_KEY,GUEST);enterApp(GUEST)},
   autab:el=>showAuth(el.dataset.v),
   aueye:()=>{const i=$('#au-pass');i.type=i.type==='password'?'text':'password'},
@@ -978,6 +986,19 @@ async function doAuth(){
   if(!(window.crypto&&crypto.subtle))return auMsg('Secure sign-in is not available in this browser.');
   go.disabled=true;
   try{
+    if(adsNative()){
+      if(!window.__srv)await loadSrv();
+      if(SRV()){
+        let r;
+        try{r=await srvAuth(su?'/api/signup':'/api/login',su?{email,name,password:pw}:{email,password:pw})}catch(e){go.disabled=false;return auMsg('Cannot reach the server. Check your internet.')}
+        if(r.status===409){go.disabled=false;return auMsg('An account with this email already exists. Log in instead.')}
+        if(r.status===429){go.disabled=false;return auMsg('Too many attempts. Try again in a few minutes.')}
+        if(!r.token){go.disabled=false;return auMsg(su?'Could not create the account. Check your details.':'Email or password is incorrect.')}
+        lsSet(TOK_KEY,r.token);
+        const Us=users(),hh=await hashPw(pw);Us[email]={name:r.name||name||email.split('@')[0],salt:hh.salt,hash:hh.hash};lsSet(USERS_KEY,JSON.stringify(Us));
+        lsSet(SESS_KEY,email);enterApp(email);return;
+      }
+    }
     const U=users();
     if(su){
       if(U[email]){go.disabled=false;return auMsg('An account with this email already exists. Log in instead.')}
@@ -991,6 +1012,7 @@ async function doAuth(){
 }
 document.addEventListener('submit',e=>{if(e.target.id==='auform'){e.preventDefault();doAuth()}});
 document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(!el||el.disabled)return;const f=A[el.dataset.act];if(f)f(el,e)});
+if(adsNative())loadSrv();
 {const sess=lsGet(SESS_KEY); if(sess===GUEST||(sess&&users()[sess]))enterApp(sess); else showAuth('login');}
 </script>
 
