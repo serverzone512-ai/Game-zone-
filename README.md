@@ -33,3 +33,6 @@ token/order, handle refunds via Real-time Developer Notifications). See comments
 
 ## App icon
 Logo files are in `resources/` (512px version for the Play listing: `resources/play-store-icon-512.png`).
+
+## Login (server)
+In the Android app, sign up / log in goes through the server (`/api/signup`, `/api/login`). Passwords are stored as scrypt hashes; the app keeps a signed 30-day token. Purchases are accepted only with a valid token, and the account is taken from the token. Set the `AUTH_SECRET` environment variable (random, 32+ characters) before starting the server.
