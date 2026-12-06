@@ -51,7 +51,7 @@ for (const d of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
   const dir = path.join(res, 'mipmap-' + d);
   fs.mkdirSync(dir, { recursive: true });
   for (const n of ['ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png'])
-    fs.copyFileSync(`resources/android/${d}/ic_launcher.png`, path.join(dir, n));
+    fs.copyFileSync(`resources/icons/${d}/ic_launcher.png`, path.join(dir, n));
 }
 fs.rmSync(path.join(res, 'mipmap-anydpi-v26'), { recursive: true, force: true });
 console.log('Prepared. AdMob testing =', cfg.testing);
