@@ -233,8 +233,8 @@ canvas.shoot{width:100%;max-width:360px;aspect-ratio:320/440;border-radius:20px;
 .au-head>*{position:relative}
 .au-brand{display:flex;align-items:center;gap:12px;font-family:var(--display);font-size:22px;font-weight:700;letter-spacing:.01em}
 .au-brand i{font-style:normal;background:var(--gold-grad);-webkit-background-clip:text;background-clip:text;color:transparent}
-.au-logo{width:48px;height:48px;border-radius:15px;background:var(--gold-grad);color:#1b1204;display:grid;place-items:center;box-shadow:0 8px 24px rgba(232,190,100,.35),inset 0 1px 0 rgba(255,255,255,.5)}
-.au-logo svg{width:25px;height:25px}
+.au-logo{width:56px;height:56px;border-radius:15px;display:block;box-shadow:0 8px 24px rgba(232,190,100,.35)}
+.au-logo svg{width:100%;height:100%;display:block}
 .au-head h1{font-size:38px;line-height:1.1;margin:30px 0 12px;font-weight:700;text-wrap:balance;color:#fff;letter-spacing:-.02em}
 .au-head h1 i{font-style:normal;color:#e8be64}
 .au-head p{margin:0;font-size:16px;color:#a9aab8;max-width:30ch}
@@ -365,6 +365,7 @@ const AD={enabled:true,title:'Your ad here',text:'Banner space 320 x 50',cta:'Ad
 const adsNative=()=>{try{return !!(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform())}catch(e){return false}};
 let ADCFG=null, adsReady=null, bannerOn_=false;
 const ADM=()=>(window.Capacitor.Plugins&&Capacitor.Plugins.AdMob)||Capacitor.registerPlugin('AdMob');
+function loadSrv(){return fetch('server.config.json').then(r=>r.json()).then(j=>{window.__srv=j}).catch(()=>{})}
 function initAds(){
   if(!adsNative())return Promise.resolve(false);
   if(!adsReady)adsReady=(async()=>{try{const r=await fetch('admob.config.json');ADCFG=await r.json();await ADM().initialize({initializeForTesting:!!ADCFG.testing});return true}catch(e){return false}})();
@@ -637,7 +638,7 @@ function renderBuy(){
     <div class="packs">${PACKS.map((p,i)=>`<button class="pack" data-act="pack" data-v="${i}" aria-pressed="${buy.sel===i}">${p[0]===500?'<span class="tag">POPULAR</span>':''}
       <span class="amt">${coinSvg(22)}<span class="num">${fmt(p[0])}</span></span><span class="price num">${usd(p[1])}</span><span class="per num">${(p[1]/p[0]).toFixed(2)}¢ per coin</span></button>`).join('')}</div>
     <button class="btn gold block" style="margin-top:16px" data-act="checkout">Continue · ${usd(cents)}</button>
-    <div class="secure">${ic('shield')}<span>Coins are added only after the purchase is confirmed. This build uses a demo checkout, so no real payment is taken.</span></div>`;
+    <div class="secure">${ic('shield')}<span>Coins are added only after the purchase is confirmed. In the Android app, payment is handled by Google Play.</span></div>`;
   } else if(buy.step==='confirm'){
     h=sheetHead('Confirm purchase')+
     `<div class="receipt"><div><span class="muted">Item</span><b class="num">${coinSvg(16)} ${fmt(coins)} coins</b></div>
@@ -655,7 +656,43 @@ function renderBuy(){
   }
   openModal(h);
 }
+const SRV=()=>(window.__srv&&window.__srv.serverUrl)||'';
+const BILL=()=>Capacitor.registerPlugin('Billing');
+const uid=()=>lsGet(SESS_KEY)||GUEST;
+async function verifyOnServer(productId,purchaseToken){
+  const r=await fetch(SRV().replace(/\/$/,'')+'/api/purchase/verify',{method:'POST',headers:{'content-type':'application/json','x-user-id':uid()},body:JSON.stringify({productId,purchaseToken})});
+  const j=await r.json().catch(()=>({}));
+  return {status:r.status,...j};
+}
+async function payNative(){
+  const [coins,cents]=PACKS[buy.sel];
+  if(!SRV()){closeModal();toast('Purchase server is not set up yet.');return}
+  buy.step='busy';renderBuy();
+  try{
+    const p=await BILL().purchase({productId:'coins_'+coins});
+    const v=await verifyOnServer('coins_'+coins,p.purchaseToken);
+    if(v.ok){
+      addCoins(coins,'Bought '+fmt(coins)+' coins',false,'buy');
+      S.orders.unshift({t:Date.now(),coins,cents,id:p.orderId||('GP'+Date.now().toString(36).toUpperCase())});save();
+      buy.done=[coins,cents];buy.step='done';renderBuy();render();
+    }else if(v.duplicate){closeModal();toast('This purchase was already added.')}
+    else{closeModal();toast('Could not confirm the purchase. If you were charged, reopen the app and your coins will be restored.')}
+  }catch(e){closeModal();toast(/cancel/i.test(String(e&&e.message))?'Purchase cancelled.':'Purchase failed. You were not charged.')}
+}
+async function restorePurchases(){
+  if(!adsNative()||!SRV())return;
+  try{
+    const {purchases}=await BILL().restore();
+    for(const p of (purchases||[])){
+      const coins=+String(p.productId).replace('coins_','');
+      if(!coins)continue;
+      const v=await verifyOnServer(p.productId,p.purchaseToken);
+      if(v.ok){addCoins(coins,'Restored '+fmt(coins)+' coins',false,'buy');render()}
+    }
+  }catch(e){}
+}
 function pay(){
+  if(adsNative())return payNative();
   const [coins,cents]=PACKS[buy.sel]; buy.step='busy'; renderBuy();
   setTimeout(()=>{
     addCoins(coins,'Bought '+fmt(coins)+' coins',false,'buy');
@@ -850,7 +887,7 @@ const A={
   tab:el=>{tab=el.dataset.v;render();scrollTo(0,0)},
   buy:()=>openBuy(),
   pack:el=>{buy.sel=+el.dataset.v;renderBuy()},
-  checkout:()=>{buy.step='confirm';renderBuy()},
+  checkout:()=>{if(adsNative()){payNative()}else{buy.step='confirm';renderBuy()}},
   backpick:()=>{buy.step='pick';renderBuy()},
   pay:()=>pay(),
   close:()=>closeModal(),
@@ -906,14 +943,14 @@ async function hashPw(pw,saltHex){
 function loadState(){S=mkState();try{const raw=localStorage.getItem(KEY);if(raw)S=Object.assign(S,JSON.parse(raw))}catch(e){}ensureDay()}
 function enterApp(email){
   const u=email===GUEST?null:users()[email]; KEY='gamezone.v1.'+email; loadState(); S.name=u?u.name:(S.name&&S.name!=='Player'?S.name:'Guest'); save();
-  applyTheme(); tab='home'; $('#auth').hidden=true; $('#auth').innerHTML=''; render(); scrollTo(0,0); bannerOn();
+  applyTheme(); tab='home'; $('#auth').hidden=true; $('#auth').innerHTML=''; render(); scrollTo(0,0); bannerOn(); if(adsNative())loadSrv().then(restorePurchases);
 }
 let auMode='login';
 function auMsg(t,info){const m=$('#au-msg');if(!m)return;m.textContent=t;m.classList.toggle('info',!!info)}
 function showAuth(mode){
   bannerOff();
   auMode=mode||auMode; const su=auMode==='signup', el=$('#auth'); el.hidden=false;
-  el.innerHTML=`<div class="au-col"><div class="au-head"><div class="au-brand"><span class="au-logo">${ic('game')}</span><span>Game <i>Zone</i></span></div>
+  el.innerHTML=`<div class="au-col"><div class="au-head"><div class="au-brand"><span class="au-logo"><svg viewBox="0 0 256 256" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff0b8"/><stop offset=".45" stop-color="#e8b84a"/><stop offset="1" stop-color="#9c6b13"/></linearGradient></defs><rect width="256" height="256" rx="56" fill="#07080c"/><rect x="10" y="10" width="236" height="236" rx="46" fill="none" stroke="url(#lg)" stroke-width="5"/><g transform="translate(0,-26)"><path d="M76 104h104c24 0 38 20 44 52l6 30c2 14-8 24-20 24-10 0-16-6-22-16l-8-12H76l-8 12c-6 10-12 16-22 16-12 0-22-10-20-24l6-30c6-32 20-52 44-52z" fill="url(#lg)"/><path d="M84 126v28M70 140h28" stroke="#07080c" stroke-width="6" stroke-linecap="round"/><circle cx="164" cy="132" r="7" fill="#07080c"/><circle cx="184" cy="150" r="7" fill="#07080c"/></g><text x="128" y="212" text-anchor="middle" font-family="Space Grotesk,sans-serif" font-weight="700" font-size="25" letter-spacing="5" fill="url(#lg)">GAME ZONE</text></svg></span><span>Game <i>Zone</i></span></div>
     <h1>${su?'Join Game Zone':'Continue Your Games'}<i>.</i></h1><p>${su?'Create an account and start collecting coins.':'Play games, collect coins, and level up.'}</p><div class="au-chips"><span>Play</span><span>Earn</span><span>Level up</span></div></div>
   <div class="au-sheet"><div class="au-tabs" role="tablist"><button type="button" role="tab" aria-selected="${!su}" data-act="autab" data-v="login">Log In</button><button type="button" role="tab" aria-selected="${su}" data-act="autab" data-v="signup">Sign Up</button></div>
   <form id="auform" novalidate>
