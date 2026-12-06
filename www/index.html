@@ -391,6 +391,10 @@ async function showRewarded(){
   }finally{try{h&&h.remove&&await h.remove()}catch(e){}}
   return rewarded;
 }
+/* Ad shown as the wheel starts to spin. The wheel result does not depend on it; if no ad is ready, nothing happens. */
+async function spinAd(){
+  try{if(!(await initAds()))return;const A=ADM();await A.prepareRewardVideoAd({adId:ADCFG.rewardedId,isTesting:!!ADCFG.testing});await A.showRewardVideoAd()}catch(e){}
+}
 async function nativeAd(k,cd,r,m){
   openModal(`<div class="sheet-head"><h2>Rewarded ad</h2></div><div class="spinner"></div><p class="muted" style="text-align:center">Loading ad…</p>`,true);
   let ok=false,err=false;
@@ -733,6 +737,7 @@ function doSpin(){
   const deg=360/SEG.length, cv=$('#wheel');
   S.rot=Math.ceil(S.rot/360)*360+360*5-idx*deg;
   cv.style.transform=`rotate(${S.rot}deg)`;
+  if(adsNative())spinAd();
   setTimeout(()=>{
     spinning=false; S.d.spins++; S.w.spins++;
     const v=SEG[idx][1]; if(v>0)addCoins(v,'Lucky wheel'); else save();

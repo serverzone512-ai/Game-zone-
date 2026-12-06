@@ -15,7 +15,7 @@ GitHub Actions wraps it with Capacitor and builds an installable debug APK.
 - Real ads need AdMob (test IDs are in), real purchases use Google Play Billing (see below).
 
 ## AdMob (test ads)
-`admob.config.json` holds the AdMob IDs. It currently uses Google's **test** IDs — safe to tap.
+`admob.config.json` holds the AdMob IDs. It currently uses your real AdMob IDs with `"testing": false`. Do NOT tap your own ads (risk of account ban). For testing set `"testing": true`.
 Before release put your real App ID / Rewarded ID / Banner ID there and set `"testing": false`.
 The Actions build copies this into the app and the Android manifest (`scripts/prepare-android.js`).
 Ads only run inside the Android app; in a browser the demo ad is shown.
